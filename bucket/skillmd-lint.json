@@ -1,20 +1,20 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Linter for the SKILL.md spec with JSON Schema validation",
   "homepage": "https://github.com/Mine-FNL/skillmd-lint",
   "license": "MIT",
   "depends": "python",
-  "url": "https://github.com/Mine-FNL/skillmd-lint/releases/download/v1.4.0/skillmd_lint-1.4.0.tar.gz",
-  "hash": "b7c00d4dfdb63b46a09f4124c3927144e5411be77ae786254bdebec246afdbab",
+  "url": "https://github.com/Mine-FNL/skillmd-lint/archive/refs/tags/v1.5.0.tar.gz",
+  "hash": "ebf3dfe24c71a496beecadb94073fdcd30b8ed5c591b322eb1395917f192065e",
   "installer": {
     "script": [
-      "python -m pip install --no-warn-script-location --disable-pip-version-check \"$dir/skillmd_lint-$version\""
+      "python -m pip install --no-warn-script-location --disable-pip-version-check \"$dir/skillmd-lint-$version\""
     ]
   },
   "checkver": {
     "github": "https://github.com/Mine-FNL/skillmd-lint"
   },
   "autoupdate": {
-    "url": "https://github.com/Mine-FNL/skillmd-lint/releases/download/v$version/skillmd_lint-$version.tar.gz"
+    "url": "https://github.com/Mine-FNL/skillmd-lint/archive/refs/tags/v$version.tar.gz"
   }
 }
