@@ -1,0 +1,202 @@
+name: CI
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-manifests:
+    name: Validate bucket manifests
+    runs-on: [self-hosted, macOS, ARM64, scoop-bucket-ci]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::error::python3 was not found on this self-hosted runner. Install the Xcode Command Line Tools (xcode-select --install) or put python3 on PATH."
+            exit 1
+          fi
+          python3 --version
+
+      - name: Validate every manifest in bucket/
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - bucket <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          SHA256_RE = re.compile(r"^(?:sha256:)?[0-9a-fA-F]{64}$")
+          APP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]*$")
+          PLACEHOLDER_RE = re.compile(r"\$[A-Za-z]")
+          GITHUB_RE = re.compile(
+              r"^https://(?:(?:www\.)?github\.com/[\w.-]+/[\w.-]+/?"
+              r"|api\.github\.com/repos/[\w.-]+/[\w.-]+/.*)$"
+          )
+          KNOWN_ARCH = ("32bit", "64bit", "arm64")
+
+          errors = []
+          warnings = []
+
+
+          def error(where, message):
+              errors.append("%s: %s" % (where, message))
+
+
+          def warn(where, message):
+              warnings.append("%s: %s" % (where, message))
+
+
+          def as_list(value):
+              return value if isinstance(value, list) else [value]
+
+
+          def check_url_and_hash(where, block, version):
+              urls = block.get("url")
+              hashes = block.get("hash")
+              if urls is None:
+                  error(where, "missing 'url'")
+                  return
+              if not isinstance(urls, (str, list)) or not urls:
+                  error(where, "'url' must be a non-empty string or array of strings")
+                  return
+              url_list = as_list(urls)
+              for url in url_list:
+                  if not isinstance(url, str) or not url.strip():
+                      error(where, "'url' entries must be non-empty strings")
+                      continue
+                  if not url.startswith("https://"):
+                      error(where, "url must use https: %s" % url)
+                  if PLACEHOLDER_RE.search(url):
+                      error(where, "url still contains an autoupdate placeholder: %s" % url)
+                  if version and version not in url:
+                      warn(where, "url does not mention the manifest version %s: %s" % (version, url))
+              if hashes is None:
+                  error(where, "missing 'hash'")
+                  return
+              if not isinstance(hashes, (str, list)) or not hashes:
+                  error(where, "'hash' must be a non-empty string or array of strings")
+                  return
+              hash_list = as_list(hashes)
+              if len(hash_list) != len(url_list):
+                  error(where, "'url' has %d entries but 'hash' has %d" % (len(url_list), len(hash_list)))
+              for value in hash_list:
+                  if not isinstance(value, str) or not SHA256_RE.match(value):
+                      error(where, "'hash' must be a SHA-256 hex digest (64 hex characters): %r" % (value,))
+
+
+          def validate(path):
+              where = path.as_posix()
+              try:
+                  raw = path.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  error(where, "file is not valid UTF-8")
+                  return
+              try:
+                  manifest = json.loads(raw)
+              except json.JSONDecodeError as exc:
+                  error(where, "invalid JSON: %s" % exc)
+                  return
+              if not isinstance(manifest, dict):
+                  error(where, "manifest must be a JSON object")
+                  return
+
+              if not APP_NAME_RE.match(path.stem):
+                  error(where, "file name must be a lowercase app name (got %r)" % path.stem)
+
+              for key in ("version", "description", "homepage", "license"):
+                  value = manifest.get(key)
+                  if value is None or (isinstance(value, str) and not value.strip()):
+                      error(where, "missing or empty '%s'" % key)
+
+              version = manifest.get("version")
+              if isinstance(version, str) and version.strip():
+                  if version != version.strip() or version[:1].lower() == "v":
+                      error(where, "'version' must not start with 'v' or have surrounding whitespace: %r" % version)
+              else:
+                  version = None
+
+              homepage = manifest.get("homepage")
+              if isinstance(homepage, str) and homepage.strip() and not homepage.startswith("https://"):
+                  error(where, "'homepage' must use https: %s" % homepage)
+
+              license_value = manifest.get("license")
+              if license_value is not None and not isinstance(license_value, (str, list)):
+                  error(where, "'license' must be a string or an array of strings")
+
+              architecture = manifest.get("architecture")
+              if architecture is None:
+                  check_url_and_hash(where, manifest, version)
+              elif not isinstance(architecture, dict) or not architecture:
+                  error(where, "'architecture' must be a non-empty object")
+              else:
+                  for name in architecture:
+                      block = architecture[name]
+                      if name not in KNOWN_ARCH:
+                          warn(where, "unknown architecture %r" % name)
+                      if not isinstance(block, dict):
+                          error(where, "architecture.%s must be an object" % name)
+                          continue
+                      check_url_and_hash("%s [architecture.%s]" % (where, name), block, version)
+
+              checkver = manifest.get("checkver")
+              if checkver is not None and not isinstance(checkver, (str, dict)):
+                  error(where, "'checkver' must be a string or an object")
+              if isinstance(checkver, dict) and "github" in checkver:
+                  github = checkver["github"]
+                  if not (isinstance(github, str) and GITHUB_RE.match(github)):
+                      error(where, "'checkver.github' must be a GitHub repository or API URL: %r" % (github,))
+
+              autoupdate = manifest.get("autoupdate")
+              if autoupdate is None:
+                  if checkver is not None:
+                      warn(where, "'checkver' without 'autoupdate': new releases will not rewrite url/hash")
+              elif not isinstance(autoupdate, dict):
+                  error(where, "'autoupdate' must be an object")
+              elif "architecture" in autoupdate:
+                  if not isinstance(autoupdate["architecture"], dict) or not autoupdate["architecture"]:
+                      error(where, "'autoupdate.architecture' must be a non-empty object")
+              elif not autoupdate.get("url"):
+                  error(where, "'autoupdate' must define 'url' or 'architecture'")
+
+
+          def main():
+              bucket = Path(sys.argv[1] if len(sys.argv) > 1 else "bucket")
+              if not bucket.is_dir():
+                  print("::error::%s is not a directory" % bucket)
+                  return 1
+              manifests = sorted(bucket.glob("*.json"))
+              if not manifests:
+                  print("::error::no manifests found in %s" % bucket)
+                  return 1
+              for path in manifests:
+                  validate(path)
+              for line in warnings:
+                  print("warning: %s" % line)
+              if errors:
+                  for line in errors:
+                      print("::error::%s" % line)
+                  print("%d manifest(s) checked, %d error(s)" % (len(manifests), len(errors)))
+                  return 1
+              print("%d manifest(s) checked, no errors (%d warning(s))" % (len(manifests), len(warnings)))
+              return 0
+
+
+          sys.exit(main())
+          PY

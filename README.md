@@ -12,5 +12,15 @@ skillmd-lint --version
 |----------|-------------|
 | `skillmd-lint` | Linter for the SKILL.md spec with JSON Schema validation |
 
-Note: `checkver` tracks new PyPI releases, but `hash` must be refreshed
-manually when a new version is published.
+## Updates
+
+`checkver` tracks **GitHub releases** of `Mine-FNL/skillmd-lint` — not PyPI.
+
+When a new release is tagged, running `scoop checkver skillmd-lint` applies the
+manifest's `autoupdate` block: it rewrites `version` and `url`, then recomputes
+`hash` from the release asset. The hash never has to be edited by hand.
+
+## CI
+
+Every manifest under `bucket/` is validated on each push and pull request by
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml).
