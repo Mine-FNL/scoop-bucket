@@ -1,4 +1,6 @@
 # Mine-FNL Scoop bucket
+[![CI](https://github.com/Mine-FNL/scoop-bucket/actions/workflows/ci.yml/badge.svg)](https://github.com/Mine-FNL/scoop-bucket/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/Mine-FNL/scoop-bucket/blob/main/LICENSE)
 
 ```powershell
 scoop bucket add Mine-FNL https://github.com/Mine-FNL/scoop-bucket
